@@ -27,7 +27,6 @@ local RunService      = game:GetService("RunService")
 local HttpService     = game:GetService("HttpService")
 local localPlayer     = Players.LocalPlayer
 
--- Skema Warna Kuning Modern & Elegan
 local colors = {
     primary = Color3.fromRGB(255, 220, 50),
     secondary = Color3.fromRGB(255, 235, 100),
@@ -128,7 +127,6 @@ function Library:AddConnection(name, connection)
 end
 
 function Library:Cleanup()
-    -- Matikan seluruh fitur toggle yang sedang aktif sebelum membersihkan koneksi & state
     if self._activeToggleSetters then
         for _, fn in ipairs(self._activeToggleSetters) do
             pcall(function() fn(false) end)
@@ -295,7 +293,6 @@ function Library:CreateWindow(config)
     local discordText = (config.Discord ~= nil and tostring(config.Discord) ~= "") and tostring(config.Discord) or ""
     local defaultLogo = config.Logo or "rbxassetid://6031091004"
 
-    -- Matikan fitur aktif & bersihkan state lama saat di-execute ulang
     if self._initialized or self._gui or (self._activeToggleSetters and #self._activeToggleSetters > 0) then
         self:Cleanup()
     end
@@ -1589,7 +1586,6 @@ function Library:CreateToggle(parent, label, configPath, callback, disableSave, 
     new("UICorner", {Parent = toggleCircle, CornerRadius = UDim.new(1, 0)})
     local btn = new("TextButton", {Parent = toggleBg, Size = UDim2.new(1, 0, 1, 0), BackgroundTransparency = 1, Text = "", ZIndex = 10})
 
-    -- Menyala (true) HANYA jika diizinkan oleh script; jika tidak ada / false maka mati (false)
     local on = (allowStartOn == true)
     if configPath and not disableSave then
         Library.ConfigSystem.Set(configPath, on)
@@ -2869,7 +2865,6 @@ function Library:Window(config)
                 local noSave     = toggleConfig.NoSave or false
                 local configPath = noSave and nil or ("Toggles." .. title:gsub("%s+", "_"))
 
-                -- Hanya menyala jika script mengizinkan (AllowStartOn / StartOn / Default bernilai true)
                 local allowStartOn = (toggleConfig.AllowStartOn == true)
                     or (toggleConfig.StartOn == true)
                     or (toggleConfig.Default == true)

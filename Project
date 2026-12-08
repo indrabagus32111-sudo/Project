@@ -13,26 +13,43 @@ Library._connections = {}
 Library._searchIndex = {}
 Library._saveThread = nil
 Library._initialized = false
-local CONFIG_FOLDER    = "SukiGUI_Configs"
-local CONFIG_FILE      = CONFIG_FOLDER .. "/suki_config.json"
-local CurrentConfig    = {}
-local DefaultConfig    = {}
-local isDirty          = false
+
+local CONFIG_FOLDER = "SukiGUI_Configs"
+local CONFIG_FILE = CONFIG_FOLDER .. "/suki_config.json"
+local CurrentConfig = {}
+local DefaultConfig = {}
 local CallbackRegistry = {}
-local Players         = game:GetService("Players")
-local CoreGui         = game:GetService("CoreGui")
-local TweenService    = game:GetService("TweenService")
+
+local Players = game:GetService("Players")
+local CoreGui = game:GetService("CoreGui")
+local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
-local RunService      = game:GetService("RunService")
-local HttpService     = game:GetService("HttpService")
-local localPlayer     = Players.LocalPlayer
+local RunService = game:GetService("RunService")
+local HttpService = game:GetService("HttpService")
+local localPlayer = Players.LocalPlayer
+
+local function getSafeGuiParent()
+    if type(gethui) == "function" then
+        local ok, res = pcall(gethui)
+        if ok and res then
+            return res
+        end
+    end
+    local okCore, core = pcall(function()
+        return CoreGui
+    end)
+    if okCore and core then
+        return core
+    end
+    return localPlayer:WaitForChild("PlayerGui")
+end
 
 local colors = {
     primary = Color3.fromRGB(255, 220, 50),
     secondary = Color3.fromRGB(255, 235, 100),
     accent = Color3.fromRGB(255, 245, 150),
     success = Color3.fromRGB(34, 197, 94),
-    bg1 = Color3.fromRGB(12, 12, 12),     
+    bg1 = Color3.fromRGB(12, 12, 12),
     bg2 = Color3.fromRGB(20, 20, 20),
     bg3 = Color3.fromRGB(30, 30, 30),
     bg4 = Color3.fromRGB(45, 45, 45),
@@ -42,26 +59,15 @@ local colors = {
     border = Color3.fromRGB(50, 50, 50),
 }
 
-local function platformFromConfig()
-    return nil
-end
-local spoofedPlatform = platformFromConfig()
-local isMobile
-if spoofedPlatform == "Mobile" then
-    isMobile = true
-elseif spoofedPlatform == "PC" or spoofedPlatform == "Console" then
-    isMobile = false
-else
-    isMobile = UserInputService.TouchEnabled and not UserInputService.MouseEnabled
-end
+local isMobile = UserInputService.TouchEnabled and not UserInputService.MouseEnabled
 
 local windowSize, minWindowSize, maxWindowSize
 if isMobile then
-    windowSize    = UDim2.new(0, 460, 0, 310)
+    windowSize = UDim2.new(0, 460, 0, 310)
     minWindowSize = Vector2.new(400, 270)
     maxWindowSize = Vector2.new(850, 650)
 else
-    windowSize    = UDim2.new(0, 620, 0, 400)
+    windowSize = UDim2.new(0, 620, 0, 400)
     minWindowSize = Vector2.new(480, 330)
     maxWindowSize = Vector2.new(1200, 800)
 end
@@ -98,7 +104,7 @@ local function new(class, props)
         local fontVal = props.Font
         local fontFaceVal = props.FontFace
         local parentVal = props.Parent
-        
+
         for k, v in pairs(props) do
             if k ~= "Font" and k ~= "FontFace" and k ~= "Parent" then
                 inst[k] = v
@@ -134,7 +140,7 @@ function Library:Cleanup()
         table.clear(self._activeToggleSetters)
     end
     if self.flags then
-        for k, v in pairs(self.flags) do
+        for _, v in pairs(self.flags) do
             if type(v) == "table" and type(v.SetValue) == "function" and type(v.GetValue) == "function" then
                 if v:GetValue() == true then
                     pcall(function() v:SetValue(false) end)
@@ -195,7 +201,13 @@ local function DeepCopy(original, _seen)
 end
 
 local function EnsureFolderExists()
-    if not isfolder(CONFIG_FOLDER) then makefolder(CONFIG_FOLDER) end
+    pcall(function()
+        if type(isfolder) == "function" and type(makefolder) == "function" then
+            if not isfolder(CONFIG_FOLDER) then
+                makefolder(CONFIG_FOLDER)
+            end
+        end
+    end)
 end
 
 Library.ConfigSystem = {}
@@ -203,14 +215,30 @@ function Library.ConfigSystem.SetDefaults(defaults)
     DefaultConfig = DeepCopy(defaults)
 end
 function Library.ConfigSystem.Save()
+    pcall(function()
+        EnsureFolderExists()
+        if type(writefile) == "function" then
+            writefile(CONFIG_FILE, HttpService:JSONEncode(CurrentConfig))
+        end
+    end)
     return true
 end
 function Library.ConfigSystem.Load()
     EnsureFolderExists()
-    if isfile(CONFIG_FILE) then
-        pcall(function() delfile(CONFIG_FILE) end)
+    local loaded = false
+    pcall(function()
+        if type(isfile) == "function" and type(readfile) == "function" and isfile(CONFIG_FILE) then
+            local raw = readfile(CONFIG_FILE)
+            local decoded = HttpService:JSONDecode(raw)
+            if type(decoded) == "table" then
+                CurrentConfig = decoded
+                loaded = true
+            end
+        end
+    end)
+    if not loaded then
+        CurrentConfig = DeepCopy(DefaultConfig)
     end
-    CurrentConfig = DeepCopy(DefaultConfig)
     return CurrentConfig
 end
 function Library.ConfigSystem.Get(path, default)
@@ -237,36 +265,37 @@ function Library.ConfigSystem.Reset()
     CurrentConfig = DeepCopy(DefaultConfig)
 end
 function Library.ConfigSystem.Delete()
-    if isfile(CONFIG_FILE) then
-        delfile(CONFIG_FILE)
-    end
+    pcall(function()
+        if type(isfile) == "function" and type(delfile) == "function" and isfile(CONFIG_FILE) then
+            delfile(CONFIG_FILE)
+        end
+    end)
 end
 
 local function RegisterCallback(configPath, callback, componentType, defaultValue, updateVisualFn)
     if not configPath then return end
     CallbackRegistry[configPath] = {
-        path         = configPath,
-        callback     = callback,
-        type         = componentType,
-        default      = defaultValue,
+        path = configPath,
+        callback = callback,
+        type = componentType,
+        default = defaultValue,
         updateVisual = updateVisualFn,
     }
 end
 
 local function ExecuteConfigCallbacks()
     for _, entry in pairs(CallbackRegistry) do
-        local defVal = (entry.default == true)
+        local savedVal = Library.ConfigSystem.Get(entry.path, entry.default)
         if entry.updateVisual then
-            Library.ConfigSystem.Set(entry.path, defVal)
-            pcall(entry.updateVisual, defVal)
+            pcall(entry.updateVisual, savedVal)
         end
     end
     local function runCallbacks(wantToggle)
         for _, entry in pairs(CallbackRegistry) do
             local isToggle = entry.type == "toggle"
             if entry.callback and isToggle == wantToggle then
-                local defVal = (entry.default == true)
-                pcall(entry.callback, defVal)
+                local savedVal = Library.ConfigSystem.Get(entry.path, entry.default)
+                pcall(entry.callback, savedVal)
             end
         end
     end
@@ -292,6 +321,7 @@ function Library:CreateWindow(config)
     local subtitle = config.Subtitle or ""
     local discordText = (config.Discord ~= nil and tostring(config.Discord) ~= "") and tostring(config.Discord) or ""
     local defaultLogo = config.Logo or "rbxassetid://6031091004"
+    local toggleKey = config.ToggleKey or Enum.KeyCode.RightShift
 
     if self._initialized or self._gui or (self._activeToggleSetters and #self._activeToggleSetters > 0) then
         self:Cleanup()
@@ -306,36 +336,41 @@ function Library:CreateWindow(config)
     table.clear(self._searchIndex)
     self._currentPage = nil
 
-    local existingGUI = CoreGui:FindFirstChild(name)
+    local guiParent = getSafeGuiParent()
+    local existingGUI = guiParent:FindFirstChild(name)
     if existingGUI then
         existingGUI:Destroy()
-        task.wait(0.1)
+        task.wait(0.05)
     end
 
     self._gui = new("ScreenGui", {
         Name = name,
-        Parent = CoreGui,
+        Parent = guiParent,
         IgnoreGuiInset = true,
         ResetOnSpawn = false,
         ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
         DisplayOrder = 2147483647
     })
     local function bringToFront()
-        self._gui.DisplayOrder = 2147483647
+        if self._gui then
+            self._gui.DisplayOrder = 2147483647
+        end
     end
 
     self._win = new("Frame", {
         Parent = self._gui,
         Size = windowSize,
-        Position = UDim2.new(0.5, -windowSize.X.Offset/2, 0.5, -windowSize.Y.Offset/2),
+        Position = UDim2.new(0.5, -windowSize.X.Offset / 2, 0.5, -windowSize.Y.Offset / 2),
         BackgroundColor3 = colors.bg1,
         BackgroundTransparency = panelTransparency,
         BorderSizePixel = 0,
         ClipsDescendants = false,
+        Active = true,
         ZIndex = 3
     })
     new("UICorner", {Parent = self._win, CornerRadius = UDim.new(0, 12)})
-    
+    new("UIStroke", {Parent = self._win, Color = colors.border, Thickness = 1, Transparency = 0.35})
+
     local bgImageHolder = new("ImageLabel", {
         Parent = self._win,
         Name = "BackgroundImage",
@@ -357,7 +392,7 @@ function Library:CreateWindow(config)
         ClipsDescendants = true,
         ZIndex = 4
     })
-    
+
     new("Frame", {
         Parent = self._win,
         Size = UDim2.new(0, 1, 1, -headerHeight),
@@ -368,14 +403,13 @@ function Library:CreateWindow(config)
         ZIndex = 5
     })
 
-    local scriptHeader = new("TextButton", {
+    local scriptHeader = new("Frame", {
         Parent = self._win,
         Size = UDim2.new(1, 0, 0, headerHeight),
         Position = UDim2.new(0, 0, 0, 0),
         BackgroundTransparency = 1,
         BorderSizePixel = 0,
-        Text = "",
-        AutoButtonColor = false,
+        Active = true,
         ZIndex = 5
     })
     new("Frame", {
@@ -397,7 +431,7 @@ function Library:CreateWindow(config)
         ZIndex = 6
     })
     new("UICorner", {Parent = headerDragHandle, CornerRadius = UDim.new(1, 0)})
-    
+
     local logoImage = new("ImageLabel", {
         Parent = scriptHeader,
         Image = defaultLogo,
@@ -409,7 +443,7 @@ function Library:CreateWindow(config)
         ZIndex = 6,
         Name = "HubLogo"
     })
-    
+
     local titleLabel = new("TextLabel", {
         Parent = scriptHeader,
         Text = title,
@@ -446,7 +480,7 @@ function Library:CreateWindow(config)
         MaxTextSize = fontSize.small,
         MinTextSize = 6
     })
-    
+
     local hasDiscord = discordText ~= ""
     local discordDivider = new("Frame", {
         Parent = scriptHeader,
@@ -499,7 +533,8 @@ function Library:CreateWindow(config)
         BorderSizePixel = 0,
         Text = "",
         AutoButtonColor = false,
-        ZIndex = 7
+        Active = true,
+        ZIndex = 12
     })
     new("UICorner", {Parent = btnCloseHeader, CornerRadius = UDim.new(0, 6)})
     local btnCloseStroke = new("UIStroke", {
@@ -508,7 +543,7 @@ function Library:CreateWindow(config)
         Thickness = 1,
         Transparency = 0.4
     })
-    
+
     local closeLine1 = new("Frame", {
         Parent = btnCloseHeader,
         Size = UDim2.new(0, 10, 0, 2),
@@ -516,7 +551,7 @@ function Library:CreateWindow(config)
         Rotation = 45,
         BackgroundColor3 = colors.text,
         BorderSizePixel = 0,
-        ZIndex = 8
+        ZIndex = 13
     })
     new("UICorner", {Parent = closeLine1, CornerRadius = UDim.new(1, 0)})
     local closeLine2 = new("Frame", {
@@ -526,7 +561,7 @@ function Library:CreateWindow(config)
         Rotation = -45,
         BackgroundColor3 = colors.text,
         BorderSizePixel = 0,
-        ZIndex = 8
+        ZIndex = 13
     })
     new("UICorner", {Parent = closeLine2, CornerRadius = UDim.new(1, 0)})
 
@@ -537,7 +572,7 @@ function Library:CreateWindow(config)
     end
     self:AddConnection("closeHoverIn", btnCloseHeader.MouseEnter:Connect(function() setCloseHover(true) end))
     self:AddConnection("closeHoverOut", btnCloseHeader.MouseLeave:Connect(function() setCloseHover(false) end))
-    
+
     self:AddConnection("closeBtn", btnCloseHeader.MouseButton1Click:Connect(function()
         if not self._gui then return end
         if self._gui:FindFirstChild("CloseConfirmationOverlay") then return end
@@ -549,6 +584,7 @@ function Library:CreateWindow(config)
             BackgroundColor3 = Color3.fromRGB(0, 0, 0),
             BackgroundTransparency = 0.5,
             BorderSizePixel = 0,
+            Active = true,
             ZIndex = 300
         })
 
@@ -603,6 +639,7 @@ function Library:CreateWindow(config)
             TextSize = 12,
             TextColor3 = colors.text,
             AutoButtonColor = true,
+            Active = true,
             ZIndex = 302
         })
         new("UICorner", {Parent = btnYes, CornerRadius = UDim.new(0, 6)})
@@ -619,12 +656,18 @@ function Library:CreateWindow(config)
             TextSize = 12,
             TextColor3 = colors.text,
             AutoButtonColor = true,
+            Active = true,
             ZIndex = 302
         })
         new("UICorner", {Parent = btnNo, CornerRadius = UDim.new(0, 6)})
 
         btnYes.MouseButton1Click:Connect(function()
-            pcall(function() self._gui:Destroy() end)
+            pcall(function()
+                if Library.FeatureHUDManager and Library.FeatureHUDManager.Gui then
+                    Library.FeatureHUDManager.Gui:Destroy()
+                end
+                self._gui:Destroy()
+            end)
         end)
 
         btnNo.MouseButton1Click:Connect(function()
@@ -642,7 +685,8 @@ function Library:CreateWindow(config)
         BorderSizePixel = 0,
         Text = "",
         AutoButtonColor = false,
-        ZIndex = 7
+        Active = true,
+        ZIndex = 12
     })
     new("UICorner", {Parent = btnMinHeader, CornerRadius = UDim.new(0, 6)})
     local btnMinStroke = new("UIStroke", {
@@ -657,7 +701,7 @@ function Library:CreateWindow(config)
         Position = UDim2.new(0.5, -5, 0.5, -1),
         BackgroundColor3 = colors.primary,
         BorderSizePixel = 0,
-        ZIndex = 8
+        ZIndex = 13
     })
     new("UICorner", {Parent = minLine, CornerRadius = UDim.new(1, 0)})
     local function setMinimizeHover(hovering)
@@ -669,7 +713,7 @@ function Library:CreateWindow(config)
     end
     self:AddConnection("minimizeHoverIn", btnMinHeader.MouseEnter:Connect(function() setMinimizeHover(true) end))
     self:AddConnection("minimizeHoverOut", btnMinHeader.MouseLeave:Connect(function() setMinimizeHover(false) end))
-    
+
     self._navContainer = new("ScrollingFrame", {
         Parent = self._sidebar,
         Size = UDim2.new(1, -12, 1, -42),
@@ -683,7 +727,7 @@ function Library:CreateWindow(config)
         ZIndex = 5
     })
     new("UIListLayout", {Parent = self._navContainer, Padding = UDim.new(0, 5), SortOrder = Enum.SortOrder.LayoutOrder})
-    
+
     self._contentBg = new("Frame", {
         Parent = self._win,
         Size = UDim2.new(1, -(sidebarWidth + 9), 1, -(headerHeight + 4)),
@@ -743,6 +787,7 @@ function Library:CreateWindow(config)
         BorderSizePixel = 0,
         Text = "",
         AutoButtonColor = false,
+        Active = true,
         ZIndex = 100
     })
     local function addResizeGripLine(offsetX, offsetY, length)
@@ -762,7 +807,7 @@ function Library:CreateWindow(config)
     addResizeGripLine(-3, -3, 6)
     addResizeGripLine(-7, -3, 6)
     addResizeGripLine(-3, -7, 6)
-    
+
     local minimized = false
     local icon = nil
     local savedIconPos = UDim2.new(0, 20, 0, 150)
@@ -770,22 +815,38 @@ function Library:CreateWindow(config)
     local savedWinSize = self._win.Size
     local minimizedIconSize = 46
     local currentFloatingImage = defaultLogo
+    local restoreFromIconFn = nil
 
     local function createMinimizedIcon()
         if icon then return end
-        icon = new("ImageButton", {
+        local iconHolder = new("Frame", {
             Parent = self._gui,
             Size = UDim2.new(0, minimizedIconSize, 0, minimizedIconSize),
             Position = savedIconPos,
-            BackgroundTransparency = 1,
+            BackgroundColor3 = colors.bg1,
+            BackgroundTransparency = 0.1,
             BorderSizePixel = 0,
-            Image = currentFloatingImage,
-            ScaleType = Enum.ScaleType.Fit,
-            AutoButtonColor = false,
             Active = true,
             ZIndex = 50
         })
-        
+        new("UICorner", {Parent = iconHolder, CornerRadius = UDim.new(0, 12)})
+        new("UIStroke", {Parent = iconHolder, Color = colors.primary, Thickness = 1.5, Transparency = 0.2})
+
+        icon = new("ImageButton", {
+            Parent = iconHolder,
+            Size = UDim2.new(1, -10, 1, -10),
+            Position = UDim2.new(0.5, 0, 0.5, 0),
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            BackgroundTransparency = 1,
+            BorderSizePixel = 0,
+            Image = currentFloatingImage,
+            ImageColor3 = colors.primary,
+            ScaleType = Enum.ScaleType.Fit,
+            AutoButtonColor = false,
+            Active = true,
+            ZIndex = 51
+        })
+
         local iconConns = {}
         local iconDragging = false
         local iconDragStart = nil
@@ -802,16 +863,18 @@ function Library:CreateWindow(config)
         end
 
         local function restoreFromIcon()
-            if not icon then return end
+            if not iconHolder then return end
             bringToFront()
             self._win.Visible = true
             self._win.Size = savedWinSize
             self._win.Position = savedWinPos
             disconnectIconConns()
-            icon:Destroy()
+            iconHolder:Destroy()
             icon = nil
+            restoreFromIconFn = nil
             minimized = false
         end
+        restoreFromIconFn = restoreFromIcon
 
         iconConns[#iconConns + 1] = icon.InputBegan:Connect(function(input)
             if iconDragging then return end
@@ -819,17 +882,17 @@ function Library:CreateWindow(config)
                 iconDragging = true
                 iconDragMoved = false
                 iconDragStart = input.Position
-                iconStartPos = icon.Position
+                iconStartPos = iconHolder.Position
             end
         end)
         iconConns[#iconConns + 1] = UserInputService.InputChanged:Connect(function(input)
-            if not iconDragging or not icon or not icon.Parent or not iconStartPos or not iconDragStart then return end
+            if not iconDragging or not iconHolder or not iconHolder.Parent or not iconStartPos or not iconDragStart then return end
             if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
                 local delta = input.Position - iconDragStart
                 if delta.Magnitude > dragThreshold then
                     iconDragMoved = true
                 end
-                icon.Position = UDim2.new(
+                iconHolder.Position = UDim2.new(
                     iconStartPos.X.Scale, iconStartPos.X.Offset + delta.X,
                     iconStartPos.Y.Scale, iconStartPos.Y.Offset + delta.Y
                 )
@@ -839,26 +902,39 @@ function Library:CreateWindow(config)
             if not iconDragging then return end
             if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
                 iconDragging = false
-                if icon and icon.Parent then
-                    savedIconPos = icon.Position
+                if iconHolder and iconHolder.Parent then
+                    savedIconPos = iconHolder.Position
                     if not iconDragMoved then
                         restoreFromIcon()
                     end
                 end
             end
         end)
-        icon.Destroying:Connect(disconnectIconConns)
+        iconHolder.Destroying:Connect(disconnectIconConns)
     end
 
-    self:AddConnection("minimizeBtn", btnMinHeader.MouseButton1Click:Connect(function()
+    local function toggleMinimize()
         if not minimized then
             savedWinPos = self._win.Position
             savedWinSize = self._win.Size
-            self._win.Size = UDim2.new(0, 0, 0, 0)
-            self._win.Position = UDim2.new(0.5, 0, 0.5, 0)
             self._win.Visible = false
             createMinimizedIcon()
             minimized = true
+        else
+            if restoreFromIconFn then
+                restoreFromIconFn()
+            end
+        end
+    end
+
+    self:AddConnection("minimizeBtn", btnMinHeader.MouseButton1Click:Connect(function()
+        toggleMinimize()
+    end))
+
+    self:AddConnection("pcToggleKey", UserInputService.InputBegan:Connect(function(input, gp)
+        if gp then return end
+        if input.KeyCode == toggleKey then
+            toggleMinimize()
         end
     end))
 
@@ -871,7 +947,7 @@ function Library:CreateWindow(config)
             if dragging and startPos and self._win then
                 local nx = startPos.X.Offset + (input.Position - dragStart).X
                 local ny = startPos.Y.Offset + (input.Position - dragStart).Y
-                if lastX == nil or nx-lastX > 0.5 or nx-lastX < -0.5 or ny-lastY > 0.5 or ny-lastY < -0.5 then
+                if lastX == nil or nx - lastX > 0.5 or nx - lastX < -0.5 or ny - lastY > 0.5 or ny - lastY < -0.5 then
                     lastX, lastY = nx, ny
                     self._win.Position = UDim2.new(startPos.X.Scale, nx, startPos.Y.Scale, ny)
                 end
@@ -903,14 +979,14 @@ function Library:CreateWindow(config)
         if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
             bringToFront()
             dragging, dragStart, startPos = true, input.Position, self._win.Position
-            lastX, lastY = nil, nil 
+            lastX, lastY = nil, nil
             ensureMoveConn()
         end
     end))
     self:AddConnection("resizeDragStart", resizeHandle.InputBegan:Connect(function(input)
         if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
             resizing, resizeStartPos, resizeStartSize = true, input.Position, self._win.Size
-            lastX, lastY = nil, nil 
+            lastX, lastY = nil, nil
             ensureMoveConn()
         end
     end))
@@ -926,10 +1002,10 @@ function Library:CreateWindow(config)
     self._gui.Destroying:Connect(function()
         self:Cleanup()
     end)
-    
+
     local WindowObject = {}
     WindowObject._library = self
-    WindowObject._tabs    = {}
+    WindowObject._tabs = {}
     WindowObject._tabOrder = 0
 
     function WindowObject:SetBackgroundImage(assetId, transparency)
@@ -1281,7 +1357,8 @@ function Library:CreatePage(name, title, imageId, order)
         Size = UDim2.new(1, 0, 1, 0),
         BackgroundTransparency = 1,
         BorderSizePixel = 0,
-        ScrollBarThickness = 0,
+        ScrollBarThickness = 2,
+        ScrollBarImageColor3 = colors.primary,
         CanvasSize = UDim2.new(0, 0, 0, 0),
         AutomaticCanvasSize = Enum.AutomaticSize.Y,
         ScrollingDirection = Enum.ScrollingDirection.Y,
@@ -1290,7 +1367,7 @@ function Library:CreatePage(name, title, imageId, order)
     new("UIListLayout", {Parent = contentContainer, Padding = UDim.new(0, 5), SortOrder = Enum.SortOrder.LayoutOrder})
     new("UIPadding", {Parent = contentContainer, PaddingTop = UDim.new(0, 4), PaddingBottom = UDim.new(0, 4), PaddingRight = UDim.new(0, 4)})
     self.pages[name] = {frame = page, title = title, content = contentContainer}
-    
+
     local btn = new("TextButton", {
         Parent = self._navContainer,
         Size = UDim2.new(1, 0, 0, 30),
@@ -1301,7 +1378,7 @@ function Library:CreatePage(name, title, imageId, order)
         LayoutOrder = order or 999,
         ZIndex = 6
     })
-    
+
     local activeIndicator = new("Frame", {
         Name = "ActiveIndicator",
         Parent = btn,
@@ -1339,7 +1416,7 @@ function Library:CreatePage(name, title, imageId, order)
         ZIndex = 7,
         Name = "Label"
     })
-    
+
     self:AddConnection("navHoverIn_" .. name, btn.MouseEnter:Connect(function()
         if self._currentPage ~= name then
             local icon = btn:FindFirstChild("Icon")
@@ -1411,7 +1488,7 @@ function Library:CreateCategory(parent, title, startOpen, isLocked)
         ZIndex = 6
     })
     new("UICorner", {Parent = categoryFrame, CornerRadius = UDim.new(0, 8)})
-    local categoryLayout = new("UIListLayout", {
+    new("UIListLayout", {
         Parent = categoryFrame,
         Padding = UDim.new(0, 0),
         SortOrder = Enum.SortOrder.LayoutOrder
@@ -1464,7 +1541,7 @@ function Library:CreateCategory(parent, title, startOpen, isLocked)
         BackgroundTransparency = 1,
         ZIndex = 7
     })
-    
+
     if isLocked then
         new("ImageLabel", {
             Parent = header,
@@ -1513,8 +1590,7 @@ function Library:CreateCategory(parent, title, startOpen, isLocked)
     local function expand()
         if not isOpen then setOpen(true) end
     end
-    local returnedContainer = contentContainer
-    
+
     if isLocked then
         local blocker = new("TextButton", {
             Parent = contentWrapper,
@@ -1549,8 +1625,8 @@ function Library:CreateCategory(parent, title, startOpen, isLocked)
             ZIndex = 21
         })
     end
-    
-    return returnedContainer, expand
+
+    return contentContainer, expand
 end
 
 function Library:CreateToggle(parent, label, configPath, callback, disableSave, allowStartOn)
@@ -1584,11 +1660,18 @@ function Library:CreateToggle(parent, label, configPath, callback, disableSave, 
         ZIndex = 9
     })
     new("UICorner", {Parent = toggleCircle, CornerRadius = UDim.new(1, 0)})
-    local btn = new("TextButton", {Parent = toggleBg, Size = UDim2.new(1, 0, 1, 0), BackgroundTransparency = 1, Text = "", ZIndex = 10})
+    local btn = new("TextButton", {
+        Parent = frame,
+        Size = UDim2.new(1, 0, 1, 0),
+        BackgroundTransparency = 1,
+        Text = "",
+        Active = true,
+        ZIndex = 10
+    })
 
     local on = (allowStartOn == true)
     if configPath and not disableSave then
-        Library.ConfigSystem.Set(configPath, on)
+        on = Library.ConfigSystem.Get(configPath, on) == true
     end
 
     local function updateVisual(instant)
@@ -1615,7 +1698,11 @@ function Library:CreateToggle(parent, label, configPath, callback, disableSave, 
             Library.ConfigSystem.Set(configPath, on)
         end
         self.flags[configPath or label] = on
-        if fireCb and callback then callback(on) end
+        if fireCb and callback then
+            task.spawn(function()
+                pcall(callback, on)
+            end)
+        end
     end
 
     self._activeToggleSetters = self._activeToggleSetters or {}
@@ -1707,6 +1794,7 @@ function Library:CreateSlider(parent, label, min, max, default, increment, confi
         Position = UDim2.new(0, 0, 0, 30),
         BackgroundColor3 = colors.bg3,
         BorderSizePixel = 0,
+        Active = true,
         ZIndex = 8
     })
     new("UICorner", {Parent = track, CornerRadius = UDim.new(1, 0)})
@@ -1729,6 +1817,17 @@ function Library:CreateSlider(parent, label, min, max, default, increment, confi
         ZIndex = 10
     })
     new("UICorner", {Parent = thumb, CornerRadius = UDim.new(1, 0)})
+
+    local hitArea = new("TextButton", {
+        Parent = frame,
+        Size = UDim2.new(1, 0, 0, 20),
+        Position = UDim2.new(0, 0, 0, 23),
+        BackgroundTransparency = 1,
+        Text = "",
+        AutoButtonColor = false,
+        Active = true,
+        ZIndex = 11
+    })
 
     local currentValue = initialValue
 
@@ -1763,26 +1862,26 @@ function Library:CreateSlider(parent, label, min, max, default, increment, confi
         updateValue(val, true)
     end
 
-    self:AddConnection("sliderInputBegan_" .. label, track.InputBegan:Connect(function(input)
+    self:AddConnection("sliderInputBegan_" .. label .. tostring(hitArea), hitArea.InputBegan:Connect(function(input)
         if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
             dragging = true
             updateInput(input)
         end
     end))
 
-    self:AddConnection("sliderInputChanged_" .. label, UserInputService.InputChanged:Connect(function(input)
+    self:AddConnection("sliderInputChanged_" .. label .. tostring(hitArea), UserInputService.InputChanged:Connect(function(input)
         if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
             updateInput(input)
         end
     end))
 
-    self:AddConnection("sliderInputEnded_" .. label, UserInputService.InputEnded:Connect(function(input)
+    self:AddConnection("sliderInputEnded_" .. label .. tostring(hitArea), UserInputService.InputEnded:Connect(function(input)
         if dragging and (input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch) then
             dragging = false
         end
     end))
 
-    self:AddConnection("sliderFocusLost_" .. label, valueBox.FocusLost:Connect(function()
+    self:AddConnection("sliderFocusLost_" .. label .. tostring(valueBox), valueBox.FocusLost:Connect(function()
         local num = tonumber(valueBox.Text)
         if num then
             updateValue(num, true)
@@ -1798,7 +1897,7 @@ function Library:CreateSlider(parent, label, min, max, default, increment, confi
     end
 
     if callback then
-        callback(currentValue)
+        pcall(callback, currentValue)
     end
 
     return {
@@ -1825,10 +1924,11 @@ function Library:_initDropdownSystem()
         Size = UDim2.new(1, 0, 1, -headerHeight),
         Position = UDim2.new(0, 0, 0, headerHeight),
         BackgroundColor3 = colors.bg1,
-        BackgroundTransparency = 0.95,
+        BackgroundTransparency = 0.45,
         BorderSizePixel = 0,
         ClipsDescendants = true,
         Visible = false,
+        Active = true,
         ZIndex = 150,
         Name = "DropdownOverlay"
     })
@@ -1839,24 +1939,27 @@ function Library:_initDropdownSystem()
         BackgroundTransparency = 1,
         BorderSizePixel = 0,
         Text = "",
+        AutoButtonColor = false,
+        Active = true,
         ZIndex = 151
     })
     self._dropdownPanel = new("Frame", {
         Parent = self._dropdownOverlay,
         AnchorPoint = Vector2.new(1, 0.5),
-        Size = UDim2.new(0, 180, 1, -20),
-        Position = UDim2.new(1, 192, 0.5, 0),
+        Size = UDim2.new(0, 195, 1, -20),
+        Position = UDim2.new(1, 210, 0.5, 0),
         BackgroundColor3 = colors.bg2,
-        BackgroundTransparency = 0.05,
+        BackgroundTransparency = 0.03,
         BorderSizePixel = 0,
         ClipsDescendants = true,
+        Active = true,
         ZIndex = 152,
         Name = "DropdownPanel"
     })
     new("UICorner", {Parent = self._dropdownPanel, CornerRadius = UDim.new(0, 8)})
     new("UIStroke", {
         Parent = self._dropdownPanel,
-        Color = colors.border,
+        Color = colors.primary,
         Thickness = 1,
         Transparency = 0.4
     })
@@ -1877,10 +1980,13 @@ function Library:_initDropdownSystem()
         TweenTime = 0.01,
         SortOrder = Enum.SortOrder.LayoutOrder,
         FillDirection = Enum.FillDirection.Vertical,
+        ScrollWheelInputEnabled = false,
+        TouchInputEnabled = false,
+        GamepadInputEnabled = false,
         Name = "DropdownPageLayout"
     })
-    self:AddConnection("dropdownOverlayClose", closeOverlay.Activated:Connect(function()
-        if self._dropdownOverlay.Visible then
+    self:AddConnection("dropdownOverlayClose", closeOverlay.MouseButton1Click:Connect(function()
+        if self._dropdownOverlay and self._dropdownOverlay.Visible then
             self:_hideDropdown()
         end
     end))
@@ -1890,14 +1996,13 @@ function Library:_showDropdown(dropdownContainer)
     self:_initDropdownSystem()
     self._dropdownOverlay.Visible = true
     self._dropdownPageLayout:JumpTo(dropdownContainer)
-    self._dropdownOverlay.BackgroundTransparency = 0.95
-    self._dropdownPanel.Position = UDim2.new(1, -12, 0.5, 0)
+    self._dropdownOverlay.BackgroundTransparency = 0.45
+    self._dropdownPanel.Position = UDim2.new(1, -10, 0.5, 0)
 end
 
 function Library:_hideDropdown()
     if self._dropdownOverlay and self._dropdownOverlay.Visible then
-        self._dropdownOverlay.BackgroundTransparency = 0.95
-        self._dropdownPanel.Position = UDim2.new(1, 192, 0.5, 0)
+        self._dropdownPanel.Position = UDim2.new(1, 210, 0.5, 0)
         self._dropdownOverlay.Visible = false
     end
 end
@@ -1906,7 +2011,7 @@ function Library:_createBaseDropdown(parent, title, imageId, items, configPath, 
     self:_initDropdownSystem()
     local dropdownLayoutOrder = self._dropdownCount
     self._dropdownCount = self._dropdownCount + 1
-    
+
     local dropdownFrame = new("Frame", {
         Parent = parent,
         Size = UDim2.new(1, 0, 0, 30),
@@ -1915,15 +2020,17 @@ function Library:_createBaseDropdown(parent, title, imageId, items, configPath, 
         ZIndex = 7,
         Name = uniqueId or (isMulti and "MultiDropdown" or "Dropdown")
     })
-    
+
     local dropdownButton = new("TextButton", {
         Parent = dropdownFrame,
         Text = "",
         BackgroundTransparency = 1,
         Size = UDim2.new(1, 0, 1, 0),
-        ZIndex = 8
+        AutoButtonColor = false,
+        Active = true,
+        ZIndex = 10
     })
-    
+
     local dropdownTitle = new("TextLabel", {
         Parent = dropdownFrame,
         Font = Enum.Font.GothamBold,
@@ -1936,11 +2043,11 @@ function Library:_createBaseDropdown(parent, title, imageId, items, configPath, 
         Size = UDim2.new(0.5, 0, 1, 0),
         ZIndex = 8
     })
-    
+
     local selectFrame = new("Frame", {
         Parent = dropdownFrame,
         AnchorPoint = Vector2.new(1, 0.5),
-        BackgroundColor3 = colors.bg2,
+        BackgroundColor3 = colors.bg3,
         BackgroundTransparency = sectionTransparency,
         Position = UDim2.new(1, 0, 0.5, 0),
         Size = UDim2.new(0.48, 0, 0, 24),
@@ -1949,7 +2056,7 @@ function Library:_createBaseDropdown(parent, title, imageId, items, configPath, 
     })
     new("UICorner", {Parent = selectFrame, CornerRadius = UDim.new(0, 6)})
     new("UIStroke", {Parent = selectFrame, Color = colors.border, Thickness = 1, Transparency = 0.5})
-    
+
     local defaultText = isMulti and "Select Options" or "Select Option"
     local optionLabel = new("TextLabel", {
         Parent = selectFrame,
@@ -1965,25 +2072,66 @@ function Library:_createBaseDropdown(parent, title, imageId, items, configPath, 
         Size = UDim2.new(1, -26, 1, 0),
         ZIndex = 9
     })
-    
-    new("ImageLabel", {
+
+    new("TextLabel", {
         Parent = selectFrame,
-        Image = "rbxassetid://6031091004",
-        ImageColor3 = colors.primary,
+        Text = "▼",
+        TextColor3 = colors.primary,
+        Font = Enum.Font.GothamBold,
+        TextSize = 10,
         AnchorPoint = Vector2.new(1, 0.5),
         BackgroundTransparency = 1,
-        Position = UDim2.new(1, -8, 0.5, 0),
-        Size = UDim2.new(0, 12, 0, 12),
+        Position = UDim2.new(1, -6, 0.5, 0),
+        Size = UDim2.new(0, 14, 0, 14),
         ZIndex = 9
     })
-    
+
     local dropdownContainer = new("Frame", {
         Parent = self._dropdownFolder,
         Size = UDim2.new(1, 0, 1, 0),
         BackgroundTransparency = 1,
         LayoutOrder = dropdownLayoutOrder
     })
-    
+
+    local topHeader = new("Frame", {
+        Parent = dropdownContainer,
+        Size = UDim2.new(1, -8, 0, 24),
+        Position = UDim2.new(0, 4, 0, 4),
+        BackgroundTransparency = 1,
+        ZIndex = 154
+    })
+
+    new("TextLabel", {
+        Parent = topHeader,
+        Text = title or "Select",
+        Font = Enum.Font.GothamBold,
+        TextSize = fontSize.small,
+        TextColor3 = colors.primary,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        BackgroundTransparency = 1,
+        Size = UDim2.new(1, -26, 1, 0),
+        Position = UDim2.new(0, 4, 0, 0),
+        ZIndex = 155
+    })
+
+    local closeDropBtn = new("TextButton", {
+        Parent = topHeader,
+        Text = "X",
+        Font = Enum.Font.GothamBold,
+        TextSize = 11,
+        TextColor3 = colors.text,
+        BackgroundColor3 = colors.bg3,
+        Size = UDim2.new(0, 22, 0, 22),
+        Position = UDim2.new(1, -22, 0, 1),
+        AutoButtonColor = true,
+        Active = true,
+        ZIndex = 156
+    })
+    new("UICorner", {Parent = closeDropBtn, CornerRadius = UDim.new(0, 5)})
+    closeDropBtn.MouseButton1Click:Connect(function()
+        self:_hideDropdown()
+    end)
+
     local searchBox = new("TextBox", {
         Parent = dropdownContainer,
         PlaceholderText = "Search...",
@@ -1992,29 +2140,30 @@ function Library:_createBaseDropdown(parent, title, imageId, items, configPath, 
         TextSize = fontSize.small,
         TextColor3 = colors.text,
         PlaceholderColor3 = colors.textDimmer,
-        BackgroundColor3 = colors.bg2,
+        BackgroundColor3 = colors.bg3,
         BackgroundTransparency = sectionTransparency,
         BorderSizePixel = 0,
-        Size = UDim2.new(1, -8, 0, 28),
-        Position = UDim2.new(0, 4, 0, 4),
+        Size = UDim2.new(1, -8, 0, 26),
+        Position = UDim2.new(0, 4, 0, 32),
         ClearTextOnFocus = false,
         ZIndex = 154
     })
     new("UICorner", {Parent = searchBox, CornerRadius = UDim.new(0, 6)})
     new("UIStroke", {Parent = searchBox, Color = colors.border, Thickness = 1, Transparency = 0.5})
     new("UIPadding", {Parent = searchBox, PaddingLeft = UDim.new(0, 10)})
-    
+
     local ROW_H, ROW_GAP = 28, 4
     local ROW_STRIDE = ROW_H + ROW_GAP
-    local POOL_SIZE = 18
+    local POOL_SIZE = 20
 
     local scrollSelect = new("ScrollingFrame", {
         Parent = dropdownContainer,
-        Size = UDim2.new(1, -8, 1, -40),
-        Position = UDim2.new(0, 4, 0, 36),
+        Size = UDim2.new(1, -8, 1, -66),
+        Position = UDim2.new(0, 4, 0, 62),
         BorderSizePixel = 0,
         BackgroundTransparency = 1,
-        ScrollBarThickness = 0,
+        ScrollBarThickness = 3,
+        ScrollBarImageColor3 = colors.primary,
         CanvasSize = UDim2.new(0, 0, 0, 0),
         ZIndex = 154
     })
@@ -2046,7 +2195,7 @@ function Library:_createBaseDropdown(parent, title, imageId, items, configPath, 
 
     local function normalizeListInto(srcList, dstList)
         table.clear(dstList)
-        for _, opt in ipairs(srcList) do
+        for _, opt in ipairs(srcList or {}) do
             local label, value
             if typeof(opt) == "table" and opt.Label and opt.Value ~= nil then
                 label, value = tostring(opt.Label), opt.Value
@@ -2092,6 +2241,7 @@ function Library:_createBaseDropdown(parent, title, imageId, items, configPath, 
             local n = DropdownFunc.Value and #DropdownFunc.Value or 0
             if n == 0 then
                 optionLabel.Text = defaultText
+                optionLabel.TextColor3 = colors.textDim
             else
                 local labels = {}
                 for _, v in ipairs(DropdownFunc.Value) do
@@ -2103,11 +2253,13 @@ function Library:_createBaseDropdown(parent, title, imageId, items, configPath, 
                     end
                 end
                 optionLabel.Text = (#labels == 0) and defaultText or table.concat(labels, ", ")
+                optionLabel.TextColor3 = (#labels == 0) and colors.textDim or colors.text
             end
         else
             local v = DropdownFunc.Value
             if v == nil then
                 optionLabel.Text = defaultText
+                optionLabel.TextColor3 = colors.textDim
             else
                 local foundLabel = nil
                 for _, opt in ipairs(allOptions) do
@@ -2117,6 +2269,7 @@ function Library:_createBaseDropdown(parent, title, imageId, items, configPath, 
                     end
                 end
                 optionLabel.Text = foundLabel or tostring(v)
+                optionLabel.TextColor3 = colors.text
             end
         end
     end
@@ -2127,11 +2280,11 @@ function Library:_createBaseDropdown(parent, title, imageId, items, configPath, 
             row.ChooseFrame.Size = UDim2.new(0, 3, 0, 16)
             row.BackgroundColor3 = colors.bg3
             row.BackgroundTransparency = panelTransparency
-            row.OptionText.TextColor3 = colors.text
+            row.OptionText.TextColor3 = colors.primary
         else
             row.ChooseFrame.Size = UDim2.new(0, 0, 0, 0)
-            row.BackgroundColor3 = colors.bg2
-            row.BackgroundTransparency = 0.5
+            row.BackgroundColor3 = colors.bg3
+            row.BackgroundTransparency = 0.55
             row.OptionText.TextColor3 = colors.textDim
         end
         row.OptionText.Text = opt.label
@@ -2179,9 +2332,9 @@ function Library:_createBaseDropdown(parent, title, imageId, items, configPath, 
         for i = 1, POOL_SIZE do
             local row = new("Frame", {
                 Parent = scrollSelect,
-                BackgroundColor3 = colors.bg2,
-                BackgroundTransparency = 0.5,
-                Size = UDim2.new(1, 0, 0, ROW_H),
+                BackgroundColor3 = colors.bg3,
+                BackgroundTransparency = 0.55,
+                Size = UDim2.new(1, -4, 0, ROW_H),
                 Position = UDim2.new(0, 0, 0, (i - 1) * ROW_STRIDE),
                 Visible = false,
                 ZIndex = 155
@@ -2217,11 +2370,13 @@ function Library:_createBaseDropdown(parent, title, imageId, items, configPath, 
                 Size = UDim2.new(1, 0, 1, 0),
                 Text = "",
                 AutoButtonColor = false,
+                Active = true,
                 ZIndex = 157
             })
             row.MouseEnter:Connect(function()
                 if row:GetAttribute("VirtualIndex") then
                     row.BackgroundColor3 = colors.bg4
+                    row.BackgroundTransparency = 0.1
                 end
             end)
             row.MouseLeave:Connect(function()
@@ -2230,7 +2385,7 @@ function Library:_createBaseDropdown(parent, title, imageId, items, configPath, 
                     paintRow(row, filteredOptions[optIndex])
                 end
             end)
-            btn.Activated:Connect(function()
+            btn.MouseButton1Click:Connect(function()
                 local optIndex = row:GetAttribute("VirtualIndex")
                 if not optIndex then return end
                 local opt = filteredOptions[optIndex]
@@ -2302,11 +2457,13 @@ function Library:_createBaseDropdown(parent, title, imageId, items, configPath, 
         updateClosedLabel()
         if isOpen then refreshVisible() end
         if onSelect then
-            if isMulti then
-                onSelect(DropdownFunc.Value)
-            else
-                onSelect((DropdownFunc.Value ~= nil) and tostring(DropdownFunc.Value) or "")
-            end
+            task.spawn(function()
+                if isMulti then
+                    pcall(onSelect, DropdownFunc.Value)
+                else
+                    pcall(onSelect, (DropdownFunc.Value ~= nil) and tostring(DropdownFunc.Value) or "")
+                end
+            end)
         end
     end
 
@@ -2372,7 +2529,7 @@ function Library:_createBaseDropdown(parent, title, imageId, items, configPath, 
         end)
     end))
 
-    self:AddConnection("dropdownOpen_" .. dropdownLayoutOrder, dropdownButton.Activated:Connect(function()
+    self:AddConnection("dropdownOpen_" .. dropdownLayoutOrder, dropdownButton.MouseButton1Click:Connect(function()
         ensurePoolBuilt()
         searchBox.Text = ""
         applyFilter("")
@@ -2407,12 +2564,12 @@ function Library:_createBaseDropdown(parent, title, imageId, items, configPath, 
             if isOpen then refreshVisible() end
         end)
     end
-    
+
     if uniqueId then
         self.flags[uniqueId] = DropdownFunc
     end
-    
-    return dropdownFrame
+
+    return dropdownFrame, DropdownFunc
 end
 
 function Library:CreateDropdown(parent, title, imageId, items, configPath, onSelect, uniqueId, defaultValue)
@@ -2446,6 +2603,7 @@ function Library:CreateInput(parent, label, configPath, defaultValue, callback)
         ZIndex = 8
     })
     new("UICorner", {Parent = inputBg, CornerRadius = UDim.new(0, 6)})
+    new("UIStroke", {Parent = inputBg, Color = colors.border, Thickness = 1, Transparency = 0.5})
     local initialValue = Library.ConfigSystem.Get(configPath, defaultValue)
     local inputBox = new("TextBox", {
         Parent = inputBg,
@@ -2476,16 +2634,16 @@ function Library:CreateInput(parent, label, configPath, defaultValue, callback)
         if configPath then
             Library.ConfigSystem.Set(configPath, value)
         end
-        if callback then callback(value) end
+        if callback then pcall(callback, value) end
     end))
     RegisterCallback(configPath, callback, "input", defaultValue, function(val)
         inputBox.Text = tostring(val ~= nil and val or defaultValue or "")
     end)
     if callback then
         local resolved = resolveValue(tostring(initialValue))
-        callback(resolved)
+        pcall(callback, resolved)
     end
-    return frame
+    return frame, inputBox
 end
 
 function Library:CreateBind(parent, label, configPath, defaultValue, callback)
@@ -2511,9 +2669,10 @@ function Library:CreateBind(parent, label, configPath, defaultValue, callback)
         ZIndex = 8
     })
     new("UICorner", {Parent = btnBg, CornerRadius = UDim.new(0, 6)})
-    
+    new("UIStroke", {Parent = btnBg, Color = colors.border, Thickness = 1, Transparency = 0.5})
+
     local initialValue = Library.ConfigSystem.Get(configPath, defaultValue)
-    
+
     local bindBtn = new("TextButton", {
         Parent = btnBg,
         Size = UDim2.new(1, -16, 1, 0),
@@ -2522,52 +2681,53 @@ function Library:CreateBind(parent, label, configPath, defaultValue, callback)
         Text = initialValue ~= nil and tostring(initialValue) or "None",
         Font = Enum.Font.GothamBold,
         TextSize = fontSize.small,
-        TextColor3 = colors.text,
+        TextColor3 = colors.primary,
         TextXAlignment = Enum.TextXAlignment.Left,
         TextTruncate = Enum.TextTruncate.AtEnd,
+        Active = true,
         ZIndex = 9
     })
-    
+
     local isBinding = false
     local bindConn = nil
 
     self:AddConnection("bind_" .. label .. tostring(bindBtn), bindBtn.MouseButton1Click:Connect(function()
         if isBinding then return end
         isBinding = true
-        bindBtn.Text = "..."
-        
-        bindConn = game:GetService("UserInputService").InputBegan:Connect(function(input, gp)
+        bindBtn.Text = "[ Press Key ]"
+
+        bindConn = UserInputService.InputBegan:Connect(function(input)
             if input.UserInputType == Enum.UserInputType.Keyboard then
                 local k = input.KeyCode
                 if k == Enum.KeyCode.Unknown then return end
-                
+
                 isBinding = false
                 if bindConn then bindConn:Disconnect(); bindConn = nil end
-                
+
                 local kName = k.Name
                 if k == Enum.KeyCode.Escape then
                     kName = "None"
                 end
-                
+
                 bindBtn.Text = kName
-                
+
                 if configPath then
                     Library.ConfigSystem.Set(configPath, kName)
                 end
-                if callback then callback(kName) end
+                if callback then pcall(callback, kName) end
             end
         end)
     end))
-    
+
     RegisterCallback(configPath, callback, "bind", defaultValue, function(val)
         bindBtn.Text = tostring(val ~= nil and val or defaultValue or "None")
     end)
-    
+
     if callback and initialValue ~= nil then
-        callback(tostring(initialValue))
+        pcall(callback, tostring(initialValue))
     end
-    
-    return frame
+
+    return frame, bindBtn
 end
 
 function Library:CreateButton(parent, label, callback)
@@ -2589,9 +2749,11 @@ function Library:CreateButton(parent, label, callback)
         TextSize = fontSize.normal,
         TextColor3 = colors.text,
         AutoButtonColor = true,
+        Active = true,
         ZIndex = 9
     })
     new("UICorner", {Parent = button, CornerRadius = UDim.new(0, 8)})
+    new("UIStroke", {Parent = button, Color = colors.border, Thickness = 1, Transparency = 0.5})
 
     local isClicking = false
 
@@ -2609,7 +2771,7 @@ function Library:CreateButton(parent, label, callback)
             isClicking = false
         end)
     end))
-    
+
     return btnFrame
 end
 
@@ -2621,11 +2783,11 @@ end
 
 function Library:MakeNotify(config)
     config = config or {}
-    local title   = config.Title or "Notification"
-    local desc    = config.Description or ""
+    local title = config.Title or "Notification"
+    local desc = config.Description or ""
     local content = config.Content or ""
-    local color   = config.Color or colors.primary
-    local delay   = config.Delay or 3
+    local color = config.Color or colors.primary
+    local delay = config.Delay or 3
     if not self._gui then return end
     self._activeNotifs = self._activeNotifs or {}
     for i = #self._activeNotifs, 1, -1 do
@@ -2635,7 +2797,7 @@ function Library:MakeNotify(config)
             if old and old.Parent then old:Destroy() end
         end)
     end
-    
+
     local notif = new("Frame", {
         Parent = self._gui,
         Size = UDim2.new(0, 270, 0, 0),
@@ -2649,7 +2811,7 @@ function Library:MakeNotify(config)
     })
     new("UICorner", {Parent = notif, CornerRadius = UDim.new(0, 10)})
     new("UIStroke", {Parent = notif, Color = color, Thickness = 1.5, Transparency = 0.2})
-    
+
     table.insert(self._activeNotifs, notif)
 
     local closeBtn = new("TextButton", {
@@ -2659,9 +2821,10 @@ function Library:MakeNotify(config)
         AnchorPoint = Vector2.new(1, 0),
         BackgroundTransparency = 1,
         Text = "",
+        Active = true,
         ZIndex = 205
     })
-    
+
     local xLine1 = new("Frame", {
         Parent = closeBtn,
         Size = UDim2.new(0, 12, 0, 2),
@@ -2672,7 +2835,7 @@ function Library:MakeNotify(config)
         ZIndex = 206
     })
     new("UICorner", {Parent = xLine1, CornerRadius = UDim.new(1, 0)})
-    
+
     local xLine2 = new("Frame", {
         Parent = closeBtn,
         Size = UDim2.new(0, 12, 0, 2),
@@ -2706,7 +2869,7 @@ function Library:MakeNotify(config)
         BackgroundTransparency = 1,
         ZIndex = 201
     })
-    
+
     new("UIPadding", {
         Parent = textContainer,
         PaddingTop = UDim.new(0, 12),
@@ -2737,9 +2900,9 @@ function Library:MakeNotify(config)
             LayoutOrder = 1,
             ZIndex = 201
         })
-        new("UISizeConstraint", { Parent = tLbl, MaxSize = Vector2.new(235, 9999) })
+        new("UISizeConstraint", {Parent = tLbl, MaxSize = Vector2.new(235, 9999)})
     end
-    
+
     if desc and desc ~= "" then
         local dLbl = new("TextLabel", {
             Parent = textContainer,
@@ -2755,7 +2918,7 @@ function Library:MakeNotify(config)
             LayoutOrder = 2,
             ZIndex = 201
         })
-        new("UISizeConstraint", { Parent = dLbl, MaxSize = Vector2.new(235, 9999) })
+        new("UISizeConstraint", {Parent = dLbl, MaxSize = Vector2.new(235, 9999)})
     end
 
     if content and content ~= "" then
@@ -2773,7 +2936,7 @@ function Library:MakeNotify(config)
             LayoutOrder = 3,
             ZIndex = 201
         })
-        new("UISizeConstraint", { Parent = cLbl, MaxSize = Vector2.new(235, 9999) })
+        new("UISizeConstraint", {Parent = cLbl, MaxSize = Vector2.new(235, 9999)})
     end
 
     TweenService:Create(notif, TweenInfo.new(0.4, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), {
@@ -2808,17 +2971,18 @@ end
 function Library:Window(config)
     config = config or {}
     local discordVal = (config.Discord ~= nil and tostring(config.Discord) ~= "") and tostring(config.Discord) or ""
-    local winObj = self:CreateWindow({
-        Name     = "SukiGui",
-        Title    = config.Title or "Suki",
-        Subtitle = config.Subtitle or config.Footer or "",
-        Discord  = discordVal,
-        Logo     = config.Logo or "rbxassetid://6031091004"
-    })
     Library.ConfigSystem.Load()
+    local winObj = self:CreateWindow({
+        Name = "SukiGui",
+        Title = config.Title or "Suki",
+        Subtitle = config.Subtitle or config.Footer or "",
+        Discord = discordVal,
+        Logo = config.Logo or "rbxassetid://6031091004",
+        ToggleKey = config.ToggleKey or Enum.KeyCode.RightShift
+    })
     local WindowObject = winObj
     WindowObject._library = self
-    WindowObject._tabs    = {}
+    WindowObject._tabs = {}
     WindowObject._tabOrder = 0
     Library._initialized = false
 
@@ -2833,42 +2997,42 @@ function Library:Window(config)
         local tabName = tabConfig.Name or "Tab"
         local tabIcon = tabConfig.Icon or ""
         local iconMap = {
-            ["player"]    = "rbxassetid://12120698352",
-            ["web"]       = "rbxassetid://137601480983962",
-            ["bag"]       = "rbxassetid://8601111810",
-            ["shop"]      = "rbxassetid://4985385964",
-            ["cart"]      = "rbxassetid://128874923961846",
-            ["plug"]      = "rbxassetid://137601480983962",
-            ["settings"]  = "rbxassetid://70386228443175",
-            ["loop"]      = "rbxassetid://122032243989747",
-            ["gps"]       = "rbxassetid://78381660144034",
-            ["compas"]    = "rbxassetid://125300760963399",
-            ["gamepad"]   = "rbxassetid://84173963561612",
-            ["boss"]      = "rbxassetid://13132186360",
-            ["scroll"]    = "rbxassetid://114127804740858",
-            ["menu"]      = "rbxassetid://6340513838",
+            ["player"] = "rbxassetid://12120698352",
+            ["web"] = "rbxassetid://137601480983962",
+            ["bag"] = "rbxassetid://8601111810",
+            ["shop"] = "rbxassetid://4985385964",
+            ["cart"] = "rbxassetid://128874923961846",
+            ["plug"] = "rbxassetid://137601480983962",
+            ["settings"] = "rbxassetid://70386228443175",
+            ["loop"] = "rbxassetid://122032243989747",
+            ["gps"] = "rbxassetid://78381660144034",
+            ["compas"] = "rbxassetid://125300760963399",
+            ["gamepad"] = "rbxassetid://84173963561612",
+            ["boss"] = "rbxassetid://13132186360",
+            ["scroll"] = "rbxassetid://114127804740858",
+            ["menu"] = "rbxassetid://6340513838",
             ["crosshair"] = "rbxassetid://12614416478",
-            ["user"]      = "rbxassetid://108483430622128",
-            ["stat"]      = "rbxassetid://12094445329",
-            ["eyes"]      = "rbxassetid://14321059114",
-            ["sword"]     = "rbxassetid://82472368671405",
-            ["discord"]   = "rbxassetid://94434236999817",
-            ["star"]      = "rbxassetid://107005941750079",
-            ["skeleton"]  = "rbxassetid://17313330026",
-            ["payment"]   = "rbxassetid://18747025078",
-            ["scan"]      = "rbxassetid://109869955247116",
-            ["alert"]     = "rbxassetid://73186275216515",
-            ["question"]  = "rbxassetid://17510196486",
-            ["idea"]      = "rbxassetid://16833255748",
-            ["strom"]     = "rbxassetid://13321880293",
-            ["water"]     = "rbxassetid://100076212630732",
-            ["dcs"]       = "rbxassetid://15310731934",
-            ["start"]     = "rbxassetid://108886429866687",
-            ["next"]      = "rbxassetid://12662718374",
-            ["rod"]       = "rbxassetid://103247953194129",
-            ["fish"]      = "rbxassetid://97167558235554",
-            ["send"]      = "rbxassetid://122775063389583",
-            ["home"]      = "rbxassetid://86450224791749",
+            ["user"] = "rbxassetid://108483430622128",
+            ["stat"] = "rbxassetid://12094445329",
+            ["eyes"] = "rbxassetid://14321059114",
+            ["sword"] = "rbxassetid://82472368671405",
+            ["discord"] = "rbxassetid://94434236999817",
+            ["star"] = "rbxassetid://107005941750079",
+            ["skeleton"] = "rbxassetid://17313330026",
+            ["payment"] = "rbxassetid://18747025078",
+            ["scan"] = "rbxassetid://109869955247116",
+            ["alert"] = "rbxassetid://73186275216515",
+            ["question"] = "rbxassetid://17510196486",
+            ["idea"] = "rbxassetid://16833255748",
+            ["strom"] = "rbxassetid://13321880293",
+            ["water"] = "rbxassetid://100076212630732",
+            ["dcs"] = "rbxassetid://15310731934",
+            ["start"] = "rbxassetid://108886429866687",
+            ["next"] = "rbxassetid://12662718374",
+            ["rod"] = "rbxassetid://103247953194129",
+            ["fish"] = "rbxassetid://97167558235554",
+            ["send"] = "rbxassetid://122775063389583",
+            ["home"] = "rbxassetid://86450224791749",
         }
         local iconId = ""
         if tabIcon and tabIcon ~= "" then
@@ -2881,15 +3045,16 @@ function Library:Window(config)
         self._tabOrder = (self._tabOrder or 0) + 1
         local page = self._library:CreatePage(tabName, tabName, iconId, self._tabOrder)
         local TabObject = {}
-        TabObject._page      = page
-        TabObject._library   = self._library
-        TabObject._sections  = {}
+        TabObject._page = page
+        TabObject._library = self._library
+        TabObject._sections = {}
         function TabObject:AddSection(sectionTitle, isOpen, isLocked)
             sectionTitle = sectionTitle or "Section"
+            if isOpen == nil then isOpen = true end
             local category, sectionExpand = self._library:CreateCategory(self._page, sectionTitle, isOpen, isLocked)
             local SectionObject = {}
-            SectionObject._container  = category
-            SectionObject._library    = self._library
+            SectionObject._container = category
+            SectionObject._library = self._library
             SectionObject._layoutOrder = 0
             local function registerFeature(featureName, featureFrame, featureKind)
                 if not featureName or not featureFrame then return end
@@ -2911,9 +3076,9 @@ function Library:Window(config)
             end
             function SectionObject:AddToggle(toggleConfig)
                 toggleConfig = toggleConfig or {}
-                local title      = toggleConfig.Title or "Toggle"
-                local callback   = toggleConfig.Callback
-                local noSave     = toggleConfig.NoSave or false
+                local title = toggleConfig.Title or "Toggle"
+                local callback = toggleConfig.Callback
+                local noSave = toggleConfig.NoSave or false
                 local configPath = noSave and nil or ("Toggles." .. title:gsub("%s+", "_"))
 
                 local allowStartOn = (toggleConfig.AllowStartOn == true)
@@ -2941,16 +3106,16 @@ function Library:Window(config)
                 end
                 return toggleObj
             end
-            
+
             function SectionObject:AddSlider(sliderConfig)
                 sliderConfig = sliderConfig or {}
-                local title      = sliderConfig.Title or "Slider"
-                local min        = sliderConfig.Min or 0
-                local max        = sliderConfig.Max or 100
-                local default    = sliderConfig.Default or min
-                local increment  = sliderConfig.Increment or 1
-                local callback   = sliderConfig.Callback
-                local noSave     = sliderConfig.NoSave or false
+                local title = sliderConfig.Title or "Slider"
+                local min = sliderConfig.Min or 0
+                local max = sliderConfig.Max or 100
+                local default = sliderConfig.Default or min
+                local increment = sliderConfig.Increment or 1
+                local callback = sliderConfig.Callback
+                local noSave = sliderConfig.NoSave or false
                 local configPath = noSave and nil or ("Sliders." .. title:gsub("%s+", "_"))
 
                 local sliderObj = self._library:CreateSlider(self._container, title, min, max, default, increment, configPath, callback, noSave)
@@ -2962,16 +3127,16 @@ function Library:Window(config)
 
             function SectionObject:AddDropdown(dropdownConfig)
                 dropdownConfig = dropdownConfig or {}
-                local title      = dropdownConfig.Title or "Dropdown"
-                local options    = dropdownConfig.Options or {}
-                local default    = dropdownConfig.Default
-                local callback   = dropdownConfig.Callback
-                local noSave     = dropdownConfig.NoSave or false
-                local isMulti    = dropdownConfig.Multi or false
+                local title = dropdownConfig.Title or "Dropdown"
+                local options = dropdownConfig.Options or {}
+                local default = dropdownConfig.Default
+                local callback = dropdownConfig.Callback
+                local noSave = dropdownConfig.NoSave or false
+                local isMulti = dropdownConfig.Multi or false
                 local configPath = noSave and nil or ((isMulti and "MultiDropdowns." or "Dropdowns.") .. title:gsub("%s+", "_"))
-                local uniqueId   = title:gsub("%s+", "_")
+                local uniqueId = title:gsub("%s+", "_")
                 if isMulti then
-                    local frame = self._library:CreateMultiDropdown(self._container, title, nil, options, configPath, callback, uniqueId)
+                    local frame, dropController = self._library:CreateMultiDropdown(self._container, title, nil, options, configPath, callback, uniqueId, default)
                     if frame then frame.LayoutOrder = getNextLayoutOrder() end
                     registerFeature(title, frame, "Dropdown")
 
@@ -2979,10 +3144,17 @@ function Library:Window(config)
                         _options = options,
                         SetOptions = function(self, newOptions)
                             self._options = newOptions
-                            local flagObj = Library.flags[uniqueId]
-                            if flagObj and flagObj.Refresh then
-                                flagObj:Refresh(newOptions)
+                            if dropController and dropController.Refresh then
+                                dropController:Refresh(newOptions)
                             end
+                        end,
+                        SetValue = function(self, val)
+                            if dropController and dropController.Set then
+                                dropController:Set(val)
+                            end
+                        end,
+                        GetValue = function(self)
+                            return dropController and dropController:GetValue() or {}
                         end
                     }
                     return dropdownObj
@@ -2993,73 +3165,88 @@ function Library:Window(config)
                         Library.ConfigSystem.Set(configPath, default)
                     end
                 end
-                local frame = self._library:CreateDropdown(self._container, title, nil, options, configPath, callback, uniqueId, default)
+                local frame, dropController = self._library:CreateDropdown(self._container, title, nil, options, configPath, callback, uniqueId, default)
                 if frame then frame.LayoutOrder = getNextLayoutOrder() end
                 registerFeature(title, frame, "Dropdown")
                 local dropdownObj = {
                     _options = options,
                     SetOptions = function(self, newOptions)
                         self._options = newOptions
-                        local flagObj = Library.flags[uniqueId]
-                        if flagObj and flagObj.Refresh then
-                            flagObj:Refresh(newOptions)
+                        if dropController and dropController.Refresh then
+                            dropController:Refresh(newOptions)
                         end
                     end,
                     GetOptions = function(self)
                         return self._options
+                    end,
+                    SetValue = function(self, val)
+                        if dropController and dropController.Set then
+                            dropController:Set(val)
+                        end
+                    end,
+                    GetValue = function(self)
+                        return dropController and dropController:GetValue()
                     end
                 }
                 return dropdownObj
             end
+
             function SectionObject:AddInput(inputConfig)
                 inputConfig = inputConfig or {}
-                local title       = inputConfig.Title or "Input"
-                local default     = inputConfig.Default or ""
-                local placeholder = inputConfig.Placeholder or ""
-                local callback    = inputConfig.Callback
-                local noSave      = inputConfig.NoSave or false
-                local configPath  = noSave and nil or ("Inputs." .. title:gsub("%s+", "_"))
-                
-                local frame = self._library:CreateInput(self._container, title, configPath, default, callback)
+                local title = inputConfig.Title or "Input"
+                local default = inputConfig.Default or ""
+                local callback = inputConfig.Callback
+                local noSave = inputConfig.NoSave or false
+                local configPath = noSave and nil or ("Inputs." .. title:gsub("%s+", "_"))
+
+                local frame, inputBox = self._library:CreateInput(self._container, title, configPath, default, callback)
                 if frame then frame.LayoutOrder = getNextLayoutOrder() end
                 registerFeature(title, frame, "Input")
                 return {
-                    SetValue = function(self, val) end
+                    SetValue = function(self, val)
+                        if inputBox then
+                            inputBox.Text = tostring(val or "")
+                        end
+                    end
                 }
             end
-            
+
             function SectionObject:AddBind(bindConfig)
                 bindConfig = bindConfig or {}
-                local title       = bindConfig.Title or "Bind"
-                local default     = bindConfig.Default or "None"
-                local callback    = bindConfig.Callback
-                local noSave      = bindConfig.NoSave or false
-                local configPath  = noSave and nil or ("Binds." .. title:gsub("%s+", "_"))
-                
-                local frame = self._library:CreateBind(self._container, title, configPath, default, callback)
+                local title = bindConfig.Title or "Bind"
+                local default = bindConfig.Default or "None"
+                local callback = bindConfig.Callback
+                local noSave = bindConfig.NoSave or false
+                local configPath = noSave and nil or ("Binds." .. title:gsub("%s+", "_"))
+
+                local frame, bindBtn = self._library:CreateBind(self._container, title, configPath, default, callback)
                 if frame then frame.LayoutOrder = getNextLayoutOrder() end
                 registerFeature(title, frame, "Bind")
                 return {
-                    SetValue = function(self, val) end
+                    SetValue = function(self, val)
+                        if bindBtn then
+                            bindBtn.Text = tostring(val or "None")
+                        end
+                    end
                 }
             end
-            
+
             function SectionObject:AddHotkey(hotkeyConfig)
                 hotkeyConfig = hotkeyConfig or {}
-                local title    = hotkeyConfig.Title or "Hotkey"
-                local default  = hotkeyConfig.Default or ""
+                local title = hotkeyConfig.Title or "Hotkey"
+                local default = hotkeyConfig.Default or ""
                 local callback = hotkeyConfig.Callback
-                
+
                 local function parseKeyString(val)
                     local v = tostring(val)
-                    
+
                     local ok, k = pcall(function() return Enum.KeyCode[v] end)
                     if ok and k then return k end
-                    
+
                     local upperVal = string.upper(v)
                     ok, k = pcall(function() return Enum.KeyCode[upperVal] end)
                     if ok and k then return k end
-                    
+
                     local map = {
                         ["1"] = Enum.KeyCode.One, ["2"] = Enum.KeyCode.Two, ["3"] = Enum.KeyCode.Three,
                         ["4"] = Enum.KeyCode.Four, ["5"] = Enum.KeyCode.Five, ["6"] = Enum.KeyCode.Six,
@@ -3091,22 +3278,22 @@ function Library:Window(config)
                             if hotkeyStr == "RIGHTCONTROL" then hotkeyStr = "RCTRL" end
                             if hotkeyStr == "LEFTALT" then hotkeyStr = "LALT" end
                             if hotkeyStr == "RIGHTALT" then hotkeyStr = "RALT" end
-                            
+
                             if callback then callback(k, hotkeyStr) end
                         else
                             Library:MakeNotify({
-                                Title       = "Error",
+                                Title = "Error",
                                 Description = "Invalid key!",
-                                Delay       = 3,
+                                Delay = 3,
                             })
                         end
                     end
                 })
             end
-            
+
             function SectionObject:AddButton(buttonConfig)
                 buttonConfig = buttonConfig or {}
-                local title    = buttonConfig.Title or "Button"
+                local title = buttonConfig.Title or "Button"
                 local callback = buttonConfig.Callback or function() end
                 local frame = self._library:CreateButton(self._container, title, callback)
                 if frame then frame.LayoutOrder = getNextLayoutOrder() end
@@ -3116,12 +3303,12 @@ function Library:Window(config)
 
             function SectionObject:AddParagraph(paragraphConfig)
                 paragraphConfig = paragraphConfig or {}
-                local title   = formatRichText(paragraphConfig.Title or "")
+                local title = formatRichText(paragraphConfig.Title or "")
                 local content = formatRichText(paragraphConfig.Content or "")
                 local useRich = paragraphConfig.RichText ~= false
 
                 local PADDING_V = 20
-                local GAP       = 6
+                local GAP = 6
 
                 local frame = new("Frame", {
                     Parent = self._container,
@@ -3135,10 +3322,10 @@ function Library:Window(config)
                 new("UIStroke", {Parent = frame, Color = colors.border, Thickness = 1, Transparency = 0.65})
                 new("UIPadding", {
                     Parent = frame,
-                    PaddingTop    = UDim.new(0, 10),
+                    PaddingTop = UDim.new(0, 10),
                     PaddingBottom = UDim.new(0, 10),
-                    PaddingLeft   = UDim.new(0, 12),
-                    PaddingRight  = UDim.new(0, 12)
+                    PaddingLeft = UDim.new(0, 12),
+                    PaddingRight = UDim.new(0, 12)
                 })
                 new("UIListLayout", {
                     Parent = frame,
@@ -3146,9 +3333,9 @@ function Library:Window(config)
                     SortOrder = Enum.SortOrder.LayoutOrder
                 })
 
-                local titleLabel
+                local titleLbl
                 if title ~= "" then
-                    titleLabel = new("TextLabel", {
+                    titleLbl = new("TextLabel", {
                         Parent = frame,
                         Name = "TitleLabel",
                         LayoutOrder = 1,
@@ -3166,7 +3353,7 @@ function Library:Window(config)
                     })
                 end
 
-                local contentLabel = new("TextLabel", {
+                local contentLbl = new("TextLabel", {
                     Parent = frame,
                     Name = "ContentLabel",
                     LayoutOrder = 2,
@@ -3191,33 +3378,33 @@ function Library:Window(config)
                         reflowPending = false
                         if not frame or not frame.Parent then return end
                         local total = PADDING_V
-                        if titleLabel and titleLabel.Parent then
-                            local h = math.max(titleLabel.TextBounds.Y, 14)
-                            titleLabel.Size = UDim2.new(1, 0, 0, h)
+                        if titleLbl and titleLbl.Parent then
+                            local h = math.max(titleLbl.TextBounds.Y, 14)
+                            titleLbl.Size = UDim2.new(1, 0, 0, h)
                             total = total + h
                         end
-                        if contentLabel and contentLabel.Parent then
-                            local h = math.max(contentLabel.TextBounds.Y, 12)
-                            contentLabel.Size = UDim2.new(1, 0, 0, h)
+                        if contentLbl and contentLbl.Parent then
+                            local h = math.max(contentLbl.TextBounds.Y, 12)
+                            contentLbl.Size = UDim2.new(1, 0, 0, h)
                             total = total + h
                         end
-                        if titleLabel and titleLabel.Parent and contentLabel and contentLabel.Parent then
+                        if titleLbl and titleLbl.Parent and contentLbl and contentLbl.Parent then
                             total = total + GAP
                         end
                         frame.Size = UDim2.new(1, 0, 0, total)
                     end)
                 end
 
-                if titleLabel then
-                    titleLabel:GetPropertyChangedSignal("TextBounds"):Connect(reflow)
+                if titleLbl then
+                    titleLbl:GetPropertyChangedSignal("TextBounds"):Connect(reflow)
                 end
-                contentLabel:GetPropertyChangedSignal("TextBounds"):Connect(reflow)
+                contentLbl:GetPropertyChangedSignal("TextBounds"):Connect(reflow)
                 task.defer(reflow)
 
                 return {
-                    _frame        = frame,
-                    _titleLabel   = titleLabel,
-                    _contentLabel = contentLabel,
+                    _frame = frame,
+                    _titleLabel = titleLbl,
+                    _contentLabel = contentLbl,
                     SetTitle = function(self, newTitle)
                         if self._titleLabel then
                             self._titleLabel.Text = formatRichText(newTitle or "")
@@ -3254,19 +3441,19 @@ Library.FeatureHUDManager = {}
 Library.FeatureHUDManager.Buttons = {}
 Library.FeatureHUDManager.Rows = {}
 
+local hudGuiParent = getSafeGuiParent()
+local existingHud = hudGuiParent:FindFirstChild("FeatureHUDGUI")
+if existingHud then
+    existingHud:Destroy()
+end
+
 Library.FeatureHUDManager.Gui = new("ScreenGui", {
     Name = "FeatureHUDGUI",
+    Parent = hudGuiParent,
     ResetOnSpawn = false,
-    IgnoreGuiInset = true
+    IgnoreGuiInset = true,
+    DisplayOrder = 2147483646
 })
-
-if gethui then
-    Library.FeatureHUDManager.Gui.Parent = gethui()
-elseif CoreGui:FindFirstChild("RobloxGui") then
-    Library.FeatureHUDManager.Gui.Parent = CoreGui
-else
-    Library.FeatureHUDManager.Gui.Parent = localPlayer:WaitForChild("PlayerGui")
-end
 
 local MainContainer = new("Frame", {
     Parent = Library.FeatureHUDManager.Gui,
@@ -3294,12 +3481,15 @@ local pcScale = new("UIScale", {Parent = PCContainer})
 Library.FeatureHUDManager.baseScale = 1
 local function updateHUDScale()
     if not Library.FeatureHUDManager.Gui or not Library.FeatureHUDManager.Gui.Parent then return end
+    if not workspace.CurrentCamera then return end
     local vSize = workspace.CurrentCamera.ViewportSize
     Library.FeatureHUDManager.baseScale = math.clamp(vSize.Y / 720, 0.6, 1.8)
     hudScale.Scale = Library.FeatureHUDManager.baseScale
     pcScale.Scale = Library.FeatureHUDManager.baseScale
 end
-workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(updateHUDScale)
+if workspace.CurrentCamera then
+    workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(updateHUDScale)
+end
 updateHUDScale()
 
 new("UIListLayout", {
@@ -3319,9 +3509,9 @@ new("UIListLayout", {
     Padding = UDim.new(0, 4)
 })
 
-if _G.FeatureHUDConn then 
-    _G.FeatureHUDConn:Disconnect() 
-    _G.FeatureHUDConn = nil 
+if _G.FeatureHUDConn then
+    _G.FeatureHUDConn:Disconnect()
+    _G.FeatureHUDConn = nil
 end
 
 function Library.FeatureHUDManager:GetRow()
@@ -3353,9 +3543,9 @@ function Library.FeatureHUDManager:AddButton(text, clickCallback, hotkeyString)
     if not isMobile then
         return self:AddPCIndicator(text, hotkeyString)
     end
-    
+
     local row = self:GetRow()
-    
+
     local container = new("Frame", {
         Parent = row,
         Name = "HUDButton_" .. text,
@@ -3376,19 +3566,19 @@ function Library.FeatureHUDManager:AddButton(text, clickCallback, hotkeyString)
     })
     new("UICorner", {Parent = overlay, CornerRadius = UDim.new(0, 8)})
     new("UICorner", {Parent = container, CornerRadius = UDim.new(0, 8)})
-    
-    local stroke = new("UIStroke", {
+
+    new("UIStroke", {
         Parent = container,
         Color = colors.primary,
         Thickness = 1
     })
-    
+
     new("UIPadding", {
         Parent = container,
         PaddingLeft = UDim.new(0, 32),
         PaddingRight = UDim.new(0, 32)
     })
-    
+
     local label = new("TextLabel", {
         Parent = container,
         Name = "Label",
@@ -3401,7 +3591,7 @@ function Library.FeatureHUDManager:AddButton(text, clickCallback, hotkeyString)
         RichText = true,
         Text = "<b>" .. text .. "</b>"
     })
-    
+
     local btn = new("TextButton", {
         Parent = container,
         Name = "ClickArea",
@@ -3411,7 +3601,7 @@ function Library.FeatureHUDManager:AddButton(text, clickCallback, hotkeyString)
         Text = "",
         ZIndex = 10
     })
-    
+
     btn.InputBegan:Connect(function(input)
         if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
             TweenService:Create(overlay, TweenInfo.new(0.1), {BackgroundTransparency = 0.5}):Play()
@@ -3422,11 +3612,11 @@ function Library.FeatureHUDManager:AddButton(text, clickCallback, hotkeyString)
             end)
         end
     end)
-    
+
     if clickCallback then
         btn.MouseButton1Click:Connect(clickCallback)
     end
-    
+
     local ref = {
         isPC = false,
         container = container,
@@ -3449,12 +3639,12 @@ function Library.FeatureHUDManager:AddPCIndicator(text, hotkeyString)
         BorderSizePixel = 0,
         LayoutOrder = #self.Buttons
     })
-    
+
     new("UIGradient", {
         Parent = container,
         Transparency = NumberSequence.new({
             NumberSequenceKeypoint.new(0, 1),
-            NumberSequenceKeypoint.new(0.3, 0.5), 
+            NumberSequenceKeypoint.new(0.3, 0.5),
             NumberSequenceKeypoint.new(1, 0.2)
         })
     })
@@ -3484,7 +3674,7 @@ function Library.FeatureHUDManager:AddPCIndicator(text, hotkeyString)
         RichText = true,
         LayoutOrder = 2
     })
-    
+
     new("Frame", {
         Parent = container,
         Size = UDim2.new(0, 12, 1, 0),
@@ -3507,22 +3697,22 @@ function Library.FeatureHUDManager:AddPCIndicator(text, hotkeyString)
         label = label,
         hotkey = hotkeyString or "None"
     }
-    
+
     function ref:UpdateHotkey(newHotkey)
-        local hexColor = string.format("%02X%02X%02X", 
-            math.floor(colors.primary.R*255), 
-            math.floor(colors.primary.G*255), 
-            math.floor(colors.primary.B*255))
-        
+        local hexColor = string.format("%02X%02X%02X",
+            math.floor(colors.primary.R * 255),
+            math.floor(colors.primary.G * 255),
+            math.floor(colors.primary.B * 255))
+
         self.hotkey = (newHotkey and tostring(newHotkey) ~= "") and tostring(newHotkey) or "None"
         self.label.Text = string.format("<font color='#%s'>[%s]</font>  %s", hexColor, self.hotkey, self.text)
     end
-    
+
     function ref:UpdateText(newText)
         self.text = tostring(newText)
         self:UpdateHotkey(self.hotkey)
     end
-    
+
     ref:UpdateHotkey(hotkeyString)
 
     table.insert(self.Buttons, ref)
@@ -3531,7 +3721,7 @@ end
 
 function Library.FeatureHUDManager:RemoveButton(ref)
     if not ref then return end
-    
+
     local container = type(ref) == "table" and ref.container or ref
 
     for i, b in ipairs(self.Buttons) do
@@ -3541,13 +3731,13 @@ function Library.FeatureHUDManager:RemoveButton(ref)
             break
         end
     end
-    
+
     if container and container.Parent then
         container:Destroy()
     end
-    
+
     if not isMobile then return end
-    
+
     local tempBtns = {}
     for _, b in ipairs(self.Buttons) do
         local bContainer = type(b) == "table" and b.container or b
@@ -3563,13 +3753,13 @@ function Library.FeatureHUDManager:RemoveButton(ref)
             end
         end
     end
-    
+
     self.Buttons = {}
     for _, r in ipairs(self.Rows) do
         pcall(function() r:Destroy() end)
     end
     self.Rows = {}
-    
+
     for _, b in ipairs(tempBtns) do
         local bContainer = type(b) == "table" and b.container or b
         local r = self:GetRow()

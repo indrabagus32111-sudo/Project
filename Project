@@ -1812,6 +1812,324 @@ function Library:CreateSlider(parent, label, min, max, default, increment, confi
     }
 end
 
+function Library:CreateColorPicker(parent, label, defaultColor, configPath, callback, disableSave)
+    defaultColor = defaultColor or Color3.fromRGB(255, 220, 50)
+    local savedVal = (configPath and not disableSave) and Library.ConfigSystem.Get(configPath, nil) or nil
+    local initialColor = defaultColor
+    if typeof(savedVal) == "Color3" then
+        initialColor = savedVal
+    elseif type(savedVal) == "table" and savedVal.r and savedVal.g and savedVal.b then
+        initialColor = Color3.new(savedVal.r, savedVal.g, savedVal.b)
+    end
+
+    local h, s, v = Color3.toHSV(initialColor)
+    local currentColor = initialColor
+    local isOpen = false
+
+    local frame = new("Frame", {
+        Parent = parent,
+        Size = UDim2.new(1, 0, 0, 30),
+        BackgroundTransparency = 1,
+        ClipsDescendants = true,
+        ZIndex = 7
+    })
+
+    local topBtn = new("TextButton", {
+        Parent = frame,
+        Size = UDim2.new(1, 0, 0, 30),
+        BackgroundTransparency = 1,
+        Text = "",
+        AutoButtonColor = false,
+        ZIndex = 8
+    })
+
+    new("TextLabel", {
+        Parent = topBtn,
+        Text = label,
+        Size = UDim2.new(1, -115, 1, 0),
+        BackgroundTransparency = 1,
+        TextColor3 = colors.text,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        Font = Enum.Font.GothamBold,
+        TextSize = fontSize.small,
+        ZIndex = 9
+    })
+
+    local hexLabel = new("TextLabel", {
+        Parent = topBtn,
+        Text = string.format("#%02X%02X%02X", math.floor(currentColor.R * 255), math.floor(currentColor.G * 255), math.floor(currentColor.B * 255)),
+        Size = UDim2.new(0, 62, 1, 0),
+        Position = UDim2.new(1, -104, 0, 0),
+        BackgroundTransparency = 1,
+        TextColor3 = colors.textDim,
+        TextXAlignment = Enum.TextXAlignment.Right,
+        Font = Enum.Font.GothamBold,
+        TextSize = fontSize.small,
+        ZIndex = 9
+    })
+
+    local previewBox = new("Frame", {
+        Parent = topBtn,
+        Size = UDim2.new(0, 34, 0, 18),
+        Position = UDim2.new(1, -34, 0.5, -9),
+        BackgroundColor3 = currentColor,
+        BorderSizePixel = 0,
+        ZIndex = 9
+    })
+    new("UICorner", {Parent = previewBox, CornerRadius = UDim.new(0, 5)})
+    new("UIStroke", {Parent = previewBox, Color = colors.border, Thickness = 1, Transparency = 0.3})
+
+    local pickerPanel = new("Frame", {
+        Parent = frame,
+        Size = UDim2.new(1, 0, 0, 118),
+        Position = UDim2.new(0, 0, 0, 34),
+        BackgroundColor3 = colors.bg3,
+        BackgroundTransparency = 0.2,
+        BorderSizePixel = 0,
+        Visible = false,
+        ZIndex = 8
+    })
+    new("UICorner", {Parent = pickerPanel, CornerRadius = UDim.new(0, 6)})
+    new("UIStroke", {Parent = pickerPanel, Color = colors.border, Thickness = 1, Transparency = 0.5})
+
+    local svBox = new("Frame", {
+        Parent = pickerPanel,
+        Size = UDim2.new(1, -36, 0, 78),
+        Position = UDim2.new(0, 8, 0, 8),
+        BackgroundColor3 = Color3.fromHSV(h, 1, 1),
+        BorderSizePixel = 0,
+        ClipsDescendants = true,
+        ZIndex = 9
+    })
+    new("UICorner", {Parent = svBox, CornerRadius = UDim.new(0, 5)})
+
+    local satOverlay = new("Frame", {
+        Parent = svBox,
+        Size = UDim2.new(1, 0, 1, 0),
+        BackgroundColor3 = Color3.fromRGB(255, 255, 255),
+        BorderSizePixel = 0,
+        ZIndex = 10
+    })
+    new("UIGradient", {
+        Parent = satOverlay,
+        Transparency = NumberSequence.new({
+            NumberSequenceKeypoint.new(0, 0),
+            NumberSequenceKeypoint.new(1, 1)
+        })
+    })
+
+    local valOverlay = new("Frame", {
+        Parent = svBox,
+        Size = UDim2.new(1, 0, 1, 0),
+        BackgroundColor3 = Color3.fromRGB(0, 0, 0),
+        BorderSizePixel = 0,
+        ZIndex = 11
+    })
+    new("UIGradient", {
+        Parent = valOverlay,
+        Rotation = 90,
+        Transparency = NumberSequence.new({
+            NumberSequenceKeypoint.new(0, 1),
+            NumberSequenceKeypoint.new(1, 0)
+        })
+    })
+
+    local svCursor = new("Frame", {
+        Parent = svBox,
+        Size = UDim2.new(0, 10, 0, 10),
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.new(s, 0, 1 - v, 0),
+        BackgroundColor3 = Color3.fromRGB(255, 255, 255),
+        BorderSizePixel = 0,
+        ZIndex = 12
+    })
+    new("UICorner", {Parent = svCursor, CornerRadius = UDim.new(1, 0)})
+    new("UIStroke", {Parent = svCursor, Color = Color3.fromRGB(0, 0, 0), Thickness = 1.5})
+
+    local hueBar = new("Frame", {
+        Parent = pickerPanel,
+        Size = UDim2.new(0, 14, 0, 78),
+        Position = UDim2.new(1, -22, 0, 8),
+        BackgroundColor3 = Color3.fromRGB(255, 255, 255),
+        BorderSizePixel = 0,
+        ZIndex = 9
+    })
+    new("UICorner", {Parent = hueBar, CornerRadius = UDim.new(0, 4)})
+    new("UIGradient", {
+        Parent = hueBar,
+        Rotation = 90,
+        Color = ColorSequence.new({
+            ColorSequenceKeypoint.new(0.00, Color3.fromRGB(255, 0, 0)),
+            ColorSequenceKeypoint.new(0.17, Color3.fromRGB(255, 255, 0)),
+            ColorSequenceKeypoint.new(0.33, Color3.fromRGB(0, 255, 0)),
+            ColorSequenceKeypoint.new(0.50, Color3.fromRGB(0, 255, 255)),
+            ColorSequenceKeypoint.new(0.67, Color3.fromRGB(0, 0, 255)),
+            ColorSequenceKeypoint.new(0.83, Color3.fromRGB(255, 0, 255)),
+            ColorSequenceKeypoint.new(1.00, Color3.fromRGB(255, 0, 0))
+        })
+    })
+
+    local hueCursor = new("Frame", {
+        Parent = hueBar,
+        Size = UDim2.new(1, 4, 0, 4),
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.new(0.5, 0, h, 0),
+        BackgroundColor3 = Color3.fromRGB(255, 255, 255),
+        BorderSizePixel = 0,
+        ZIndex = 12
+    })
+    new("UICorner", {Parent = hueCursor, CornerRadius = UDim.new(1, 0)})
+    new("UIStroke", {Parent = hueCursor, Color = Color3.fromRGB(0, 0, 0), Thickness = 1})
+
+    local hexInputBg = new("Frame", {
+        Parent = pickerPanel,
+        Size = UDim2.new(1, -16, 0, 20),
+        Position = UDim2.new(0, 8, 0, 92),
+        BackgroundColor3 = colors.bg2,
+        BorderSizePixel = 0,
+        ZIndex = 9
+    })
+    new("UICorner", {Parent = hexInputBg, CornerRadius = UDim.new(0, 4)})
+    new("UIStroke", {Parent = hexInputBg, Color = colors.border, Thickness = 1, Transparency = 0.5})
+
+    local hexBox = new("TextBox", {
+        Parent = hexInputBg,
+        Size = UDim2.new(1, -12, 1, 0),
+        Position = UDim2.new(0, 6, 0, 0),
+        BackgroundTransparency = 1,
+        Text = hexLabel.Text,
+        PlaceholderText = "#FFFFFF",
+        Font = Enum.Font.GothamBold,
+        TextSize = fontSize.small,
+        TextColor3 = colors.text,
+        PlaceholderColor3 = colors.textDimmer,
+        TextXAlignment = Enum.TextXAlignment.Center,
+        ClearTextOnFocus = false,
+        ZIndex = 10
+    })
+
+    local function applyColor(newColor, fireCallback)
+        currentColor = newColor
+        h, s, v = Color3.toHSV(newColor)
+        svBox.BackgroundColor3 = Color3.fromHSV(h, 1, 1)
+        svCursor.Position = UDim2.new(s, 0, 1 - v, 0)
+        hueCursor.Position = UDim2.new(0.5, 0, h, 0)
+        previewBox.BackgroundColor3 = newColor
+        local hexStr = string.format("#%02X%02X%02X", math.floor(newColor.R * 255 + 0.5), math.floor(newColor.G * 255 + 0.5), math.floor(newColor.B * 255 + 0.5))
+        hexLabel.Text = hexStr
+        hexBox.Text = hexStr
+        if configPath and not disableSave then
+            Library.ConfigSystem.Set(configPath, {r = newColor.R, g = newColor.G, b = newColor.B})
+        end
+        self.flags[configPath or label] = newColor
+        if fireCallback and callback then
+            pcall(callback, newColor)
+        end
+    end
+
+    local draggingSV = false
+    local draggingHue = false
+
+    local function updateSV(input)
+        local sizeX = svBox.AbsoluteSize.X
+        local sizeY = svBox.AbsoluteSize.Y
+        if sizeX <= 0 or sizeY <= 0 then return end
+        local relX = math.clamp((input.Position.X - svBox.AbsolutePosition.X) / sizeX, 0, 1)
+        local relY = math.clamp((input.Position.Y - svBox.AbsolutePosition.Y) / sizeY, 0, 1)
+        s = relX
+        v = 1 - relY
+        applyColor(Color3.fromHSV(h, s, v), true)
+    end
+
+    local function updateHue(input)
+        local sizeY = hueBar.AbsoluteSize.Y
+        if sizeY <= 0 then return end
+        local relY = math.clamp((input.Position.Y - hueBar.AbsolutePosition.Y) / sizeY, 0, 1)
+        h = relY
+        applyColor(Color3.fromHSV(h, s, v), true)
+    end
+
+    self:AddConnection("cp_toggle_" .. label .. tostring(topBtn), topBtn.MouseButton1Click:Connect(function()
+        isOpen = not isOpen
+        pickerPanel.Visible = isOpen
+        frame.Size = isOpen and UDim2.new(1, 0, 0, 156) or UDim2.new(1, 0, 0, 30)
+    end))
+
+    self:AddConnection("cp_svBegan_" .. label .. tostring(svBox), svBox.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            draggingSV = true
+            updateSV(input)
+        end
+    end))
+
+    self:AddConnection("cp_hueBegan_" .. label .. tostring(hueBar), hueBar.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            draggingHue = true
+            updateHue(input)
+        end
+    end))
+
+    self:AddConnection("cp_changed_" .. label .. tostring(frame), UserInputService.InputChanged:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
+            if draggingSV then
+                updateSV(input)
+            elseif draggingHue then
+                updateHue(input)
+            end
+        end
+    end))
+
+    self:AddConnection("cp_ended_" .. label .. tostring(frame), UserInputService.InputEnded:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            draggingSV = false
+            draggingHue = false
+        end
+    end))
+
+    self:AddConnection("cp_hex_" .. label .. tostring(hexBox), hexBox.FocusLost:Connect(function()
+        local raw = hexBox.Text:gsub("#", ""):gsub("%s+", "")
+        if #raw == 6 and raw:match("^[%x]+$") then
+            local r = tonumber(raw:sub(1, 2), 16)
+            local g = tonumber(raw:sub(3, 4), 16)
+            local b = tonumber(raw:sub(5, 6), 16)
+            if r and g and b then
+                applyColor(Color3.fromRGB(r, g, b), true)
+                return
+            end
+        end
+        hexBox.Text = hexLabel.Text
+    end))
+
+    if configPath and not disableSave then
+        RegisterCallback(configPath, callback, "colorpicker", defaultColor, function(val)
+            if typeof(val) == "Color3" then
+                applyColor(val, false)
+            elseif type(val) == "table" and val.r and val.g and val.b then
+                applyColor(Color3.new(val.r, val.g, val.b), false)
+            else
+                applyColor(defaultColor, false)
+            end
+        end)
+    end
+
+    self.flags[configPath or label] = currentColor
+    if callback then
+        pcall(callback, currentColor)
+    end
+
+    return {
+        frame = frame,
+        SetValue = function(val)
+            if typeof(val) == "Color3" then
+                applyColor(val, true)
+            end
+        end,
+        GetValue = function()
+            return currentColor
+        end
+    }
+end
+
 Library._dropdownOverlay = nil
 Library._dropdownPanel = nil
 Library._dropdownFolder = nil
@@ -2958,6 +3276,21 @@ function Library:Window(config)
                 if frame then frame.LayoutOrder = getNextLayoutOrder() end
                 registerFeature(title, frame, "Slider")
                 return sliderObj
+            end
+
+            function SectionObject:AddColorPicker(cpConfig)
+                cpConfig = cpConfig or {}
+                local title        = cpConfig.Title or "Color Picker"
+                local defaultColor = cpConfig.Default or Color3.fromRGB(255, 220, 50)
+                local callback     = cpConfig.Callback
+                local noSave       = cpConfig.NoSave or false
+                local configPath   = noSave and nil or ("ColorPickers." .. title:gsub("%s+", "_"))
+
+                local cpObj = self._library:CreateColorPicker(self._container, title, defaultColor, configPath, callback, noSave)
+                local frame = cpObj and cpObj.frame or cpObj
+                if frame then frame.LayoutOrder = getNextLayoutOrder() end
+                registerFeature(title, frame, "ColorPicker")
+                return cpObj
             end
 
             function SectionObject:AddDropdown(dropdownConfig)
